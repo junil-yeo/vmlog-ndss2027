@@ -6,9 +6,9 @@ WHY THIS EXISTS
 vmlog_self_copy() relocates .vmfunc_critical out of the module with a plain
 memcpy, so every byte in it must be position-independent.  Absolute operands
 survive a move; rip-relative ones do not -- their displacement is measured from
-where the instruction used to be.  Linux 6.9 turned this from theory into a
-crash by compiling `current` as `mov %gs:disp(%rip)` (CONFIG_USE_X86_SEG_SUPPORT),
-which put 27 rip-relative reads into the region.
+where the instruction used to be.  Linux 6.9 compiles
+`current` as `mov %gs:disp(%rip)` (CONFIG_USE_X86_SEG_SUPPORT), which puts 27
+rip-relative reads into the region.
 
 The relocation records that name those sites live in .rela.vmfunc_critical,
 which is not SHF_ALLOC: the module loader consumes it during finit_module and
@@ -144,10 +144,8 @@ def main():
     # vmlog_self_copy() copies [vfd_xom_start (page-aligned region base), ...],
     # and applies these fixups at dst + off.  The offsets must therefore be
     # rebased onto the SAME base self_copy uses: &vfd_xom_start & PAGE_MASK, the
-    # region start.  (It used to be &xom_vmfunc, which coincided with the region
-    # base only while the stub sat at offset 0.  Once the stub moved to a
-    # randomized/non-zero offset, xom_vmfunc stopped being the region base and
-    # rebasing on it shifted every fixup by that offset, faulting `current`.)
+    # region start.  (Not &xom_vmfunc: the stub does not sit at offset 0, and
+    # rebasing on it would shift every fixup by the stub's offset.)
     base = elf.sym_value("vfd_xom_start")
     if base is None:
         sys.exit("xom_pcrel: vfd_xom_start symbol missing (stripped too early?)")

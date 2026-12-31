@@ -678,12 +678,8 @@ static __noinline __u32 ve_lay_body(__u8 *dst, void *staging,
 				meta |= VL_BODY_TRUNC;
 		}
 		/* The index is eleven bits, not eight: meta bits[2:0] carry idx[10:8]
-		 * (vmlog_abi.h, BODY_IDX_HI_MASK).  They used to be left at zero with a
-		 * comment saying they had to be, which held while no stream reached 256
-		 * chunks and stopped holding the moment one could — the 256th chunk came
-		 * back numbered 0, the parser stopped there, and the end and truncation
-		 * flags on the real last chunk were never seen.  An 80 KB argument
-		 * decoded as 8703 bytes and claimed not to be truncated. */
+		 * (vmlog_abi.h, BODY_IDX_HI_MASK).  Without them the 256th
+		 * chunk of a stream would be numbered 0, and the parser would stop there. */
 		b[VL_BODY_OFF_META]  = (__u8)(meta | ((i >> 8) & VL_BODY_IDX_HI_MASK));
 		b[VL_BODY_OFF_IDXLO] = (__u8)i;
 

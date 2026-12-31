@@ -572,7 +572,7 @@ static uint64_t calibrate_tsc_khz(void)
   * Read a zstd-framed container file (VMLog compressed on-disk container ABI).
   * The 8B file magic has already been consumed by the caller.  Walks frames to
   * EOF, decompresses each into raw physical slots, and feeds them into the SAME
-  * slot_vec_push() path used for legacy raw files.  A truncated trailing frame
+  * slot_vec_push() path used for raw files.  A truncated trailing frame
   * (crash tail) is dropped; all preceding whole frames stay valid.
   */
  static bool read_slots_compressed(slot_vec_t *sv, FILE *fp, unsigned file_index)
@@ -773,7 +773,7 @@ static uint64_t calibrate_tsc_khz(void)
 	 /*
 	  * Format discrimination (see VMLog compressed on-disk container ABI):
 	  * if the first 8 bytes are the zstd-container magic, decode frames;
-	  * otherwise fall through to the legacy raw [meta][slots] path.
+	  * otherwise fall through to the raw [meta][slots] path.
 	  */
 	 if (memcmp(meta, VMLOG_ZSTD_FILE_MAGIC, VMLOG_ZSTD_FILE_MAGIC_SIZE) == 0) {
 		 bool r;
@@ -1101,7 +1101,7 @@ static bool validate_layout_table(void)
  
 	 uint8_t envc;
 	 /* argv and env, allocated only for an exec record that carries them:
-	  * the arrays are 5 KB, and every record used to carry them. */
+	  * the arrays are 5 KB. */
 	 struct exec_strings *ex;
  };
 
@@ -1389,7 +1389,7 @@ static bool validate_layout_table(void)
 	 bool repaired_seen;
  };
 
- /* v2: one stream per body_type per record; body_id removed. Expected body is
+ /* One stream per body_type per record. Expected body is
   * just (type, next chunk idx). */
  struct expected_body {
 	 uint8_t type;

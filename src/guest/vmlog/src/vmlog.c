@@ -106,29 +106,28 @@
  * the region layout is source-determined (no plain-__xom compiler discretion). */
 
 /* vfd_xom_start — region-START marker.  Forward-declared AHEAD of every other
- * .vmfunc_critical symbol so GCC emits it FIRST = section offset 0 (same ordering
- * trick that used to pin the stub).  It carries the section's aligned(4096) so the
- * region still begins on a page boundary; being an empty naked fn it wastes no
- * page (the next symbol follows immediately).  It replaces &xom_vmfunc as the
- * base anchor for [region start, vfd_xom_end): the stub is now free to sit at a
- * randomized offset (see vmlog_self_copy), so its address can no longer double as
- * the region base.  Definition (naked asm) is below, mirroring vfd_xom_end. */
+ * .vmfunc_critical symbol so GCC emits it FIRST = section offset 0.  It carries
+ * the section's aligned(4096) so the region still begins on a page boundary; being
+ * an empty naked fn it wastes no page (the next symbol follows immediately).  It is
+ * the base anchor for [region start, vfd_xom_end); &xom_vmfunc cannot be, because
+ * the stub sits at a randomized offset (see vmlog_self_copy).  Definition (naked
+ * asm) is below, mirroring vfd_xom_end. */
 static __attribute__((naked, no_instrument_function,
 		      section(".vmfunc_critical"), aligned(4096)))
 void vfd_xom_start(void);
 
-/* Crossing stub — condensed pocket (Phase 2), NOT page-aligned.  Its internal
+/* Crossing stub — condensed pocket, NOT page-aligned.  Its internal
  * offsets are pocket-relative (CR3 imm @+0x09, vmfunc(0) @+VMFUNC_EXIT_SITE_OFF,
  * return anchor @+VMFUNC_RETURN_ANCHOR_OFF), and the host applies them at
- * stub_gpa + off + ... where off = stub_gva & 0xFFF.  So the stub no longer
- * needs page alignment; ~269 B, free to sit anywhere in the region (a random
- * offset in Phase 3).  The host locates it via &xom_vmfunc (VMCALL 101).
+ * stub_gpa + off + ... where off = stub_gva & 0xFFF.  So the stub needs
+ * no page alignment; ~269 B, free to sit anywhere in the region (self_copy puts it
+ * at a random offset).  The host locates it via &xom_vmfunc (VMCALL 101).
  * Definition (naked asm) below. */
 static __attribute__((naked, no_instrument_function,
 		      section(".vmfunc_critical")))
 void xom_vmfunc(__u64, __u64, __u64, __u64, __u64);
 
-/* rel32 placeholder for xom_emitter's `call xom_vmfunc` (Phase 3).  Same literal
+/* rel32 placeholder for xom_emitter's `call xom_vmfunc`.  Same literal
  * as XOM_FBODY_SENTINEL_HEX (defined again near the fbody binder, a benign
  * identical redefinition) — declared here because xom_emitter is emitted far
  * ahead of that binder.  self_copy's xom_patch_sentinel() rebinds it. */
@@ -338,11 +337,6 @@ static __always_inline __xom __u64 xom_cgroup_id(void) /* = bpf_get_current_cgro
  * mismatch".  The Makefile appends -fcf-protection=none after KBUILD's own
  * flags so this cannot happen; the check is here because a silent shift is a
  * far worse failure than a refused build.
- *
- * (A per-function nocf_check attribute used to stand in for this.  It was
- * inert -- GCC ignores it unless -fcf-protection is on, which is exactly the
- * case this file rules out -- and it only ever covered endbr64 on the one
- * function it was attached to.)
  */
 #ifdef __CET__
 #error "build the crossing with -fcf-protection=none (see this module's Makefile)"
@@ -402,7 +396,7 @@ void xom_vmfunc(__u64, __u64, __u64, __u64, __u64)
 		"btsq $63, %r10\n\t"
 		".byte 0x41, 0x0f, 0x22, 0xda\n\t"
 		"ret\n\t"
-		/* Phase 2: no `.balign 4096` — the stub is a ~269 B pocket, not a full
+		/* No `.balign 4096` — the stub is a ~269 B pocket, not a full
 		 * page.  Its end (return anchor + ret) is followed immediately by the
 		 * next .vmfunc_critical function; the host only maps [+0x1E, +0x103) into
 		 * EPT[1], so nothing past the anchor is ever executed in the crossing. */
@@ -434,11 +428,11 @@ void xom_emitter(__u64 c0, __u64 c1, __u64 c2, __u64 c3, __u64 c4)
 		"call xom_vmfunc\n\t"
 		"ret\n\t"
 #else
-		/* Phase 3: `call xom_vmfunc` shipped as a bare 0xE8 + rel32 PLACEHOLDER,
+		/* `call xom_vmfunc` is shipped as a bare 0xE8 + rel32 PLACEHOLDER,
 		 * the same shape xom_bind_fbody() rebinds for trampoline bodies.  Reason:
 		 * self_copy relocates the crossing-stub pocket to a random offset, so the
-		 * emitter and its target no longer move together — the intra-region rel32
-		 * is no longer copy-safe and must be re-derived against the moved stub.
+		 * emitter and its target do not move together — the intra-region rel32
+		 * is not copy-safe and must be re-derived against the moved stub.
 		 * The rebind (xom_patch_sentinel) runs inside xom_bind_fbody, so it covers
 		 * BOTH the self-copy and the in-place seal paths.  (Distinct sentinel not
 		 * needed: the emitter holds exactly this one placeholder, first-match is it.) */
@@ -887,7 +881,7 @@ build_body(__u8 *body,
 
     __builtin_memcpy(body + BODY_OFF_OWNER_TID, &tid, sizeof(tid));
 
-    /* v2 meta: MAGIC | type | trunc | end | body_idx[10:8]  (body_id removed) */
+    /* meta: MAGIC | type | trunc | end | body_idx[10:8] */
     meta = BODY_MAGIC |
            ((body_type << BODY_TYPE_SHIFT) & BODY_TYPE_MASK) |
            ((__u8)((body_idx >> 8) & BODY_IDX_HI_MASK));
@@ -908,7 +902,7 @@ build_body(__u8 *body,
 }
 
 /* ------------------------------------------------------------------------- */
-/* v2 stream writers: S/SA fields are NUL-terminated and concatenated into ONE */
+/* Stream writers: S/SA fields are NUL-terminated and concatenated into ONE    */
 /* body_type stream ([f0\0][f1\0]...), chunks sequenced by body_idx, END on the */
 /* last. Field COUNT comes from the record layout (S) or C1/argc (SA). No       */
 /* per-field length prefix, no per-field body_id. Safety cap BODY_STREAM_MAX_   */
@@ -1366,7 +1360,7 @@ build_base_payload_exec_A3C1(__u8 *base, __u32 *idx,
 /* -------------------------------------------------------------------------- */
 /* BODY_TYPE_S / BODY_TYPE_D policy helpers                                    */
 /*                                                                            */
-/* S fields go out as a v2 NUL-terminated stream (body_idx-sequenced); D as a  */
+/* S fields go out as a NUL-terminated stream (body_idx-sequenced); D as a     */
 /* [len:1B][bytes] stream. No per-field body_id.                               */
 /* -------------------------------------------------------------------------- */
 
@@ -1880,7 +1874,7 @@ static noinline __xom int xom_builder_A2D1(__u8 record_id,
 /* record_id is trusted: a compile-time immediate (.set XR_*) in the            */
 /* WP'd/XOM trampolines or a constant in the xom_kf_* workers.                */
 /*                                                                            */
-/* G1 — scalar L_A1 (arg from regs, or fexit ret):                             */
+/* Scalar L_A1 (arg from regs, or fexit ret):                             */
 /*   close/exit/exit_group/clone : A1 = regs arg0                              */
 /*   ptrace                       : A1 = ret                                    */
 /*   kill/tkill/tgkill            : if signal(arg) > 0 then A1 = ret            */
@@ -2229,7 +2223,7 @@ xom_dispatcher(__u64 record_id, __u64 a1, __u64 a2, __u64 a3, __u64 regs_ptr)
 			xom_builder_A1(record_id, ret);
 		return;
 
-	/* G2 — scalar L_A2 (base chunk, minimal-width slots) */
+	/* Scalar L_A2 (base chunk, minimal-width slots) */
 	case SETUID_EX_setuid:      /* uid, ret */
 	case SETGID_EX_setgid:      /* gid, ret */
 		xom_builder_A2(record_id, (long)(__s32)xom_sys_arg(regs, 0), ret);
@@ -2256,7 +2250,7 @@ xom_dispatcher(__u64 record_id, __u64 a1, __u64 a2, __u64 a3, __u64 regs_ptr)
 				     (long)(int)xom_sys_arg(regs, 2));
 		return;
 
-	/* G2b — scalar L_A3/L_A4 (variable-width; A4 may spill to a body chunk). */
+	/* Scalar L_A3/L_A4 (variable-width; A4 may spill to a body chunk). */
 	case SETUID_EX_setreuid:    /* ruid, euid, ret */
 	case SETGID_EX_setregid:    /* rgid, egid, ret */
 		xom_builder_A3(record_id, (long)(__s32)xom_sys_arg(regs, 0),
@@ -2269,7 +2263,7 @@ xom_dispatcher(__u64 record_id, __u64 a1, __u64 a2, __u64 a3, __u64 regs_ptr)
 			    (long)(__s32)xom_sys_arg(regs, 2), ret);
 		return;
 
-	/* G2c — mprotect (pack helper) + process-exit A3 (task-struct walks) */
+	/* mprotect (pack helper) + process-exit A3 (task-struct walks) */
 	case MPROTECT_EX_mprotect: {  /* start, len, ret<<3|prot_bits; PROT_EXEC only */
 		long prot = xom_sys_arg(regs, 2);
 
@@ -2294,7 +2288,7 @@ xom_dispatcher(__u64 record_id, __u64 a1, __u64 a2, __u64 a3, __u64 regs_ptr)
 			    xom_parent_tid_ret32(ret));
 		return;
 
-	/* G3 — fd->object-id (get_proc) records. A3 = (fd, proc(fd), ret),
+	/* fd->object-id (get_proc) records. A3 = (fd, proc(fd), ret),
 	 * fd = syscall arg0 (sign-extended). The id was taken before the call ran
 	 * (a2, and a3 for a second descriptor: xom_fd_snap). */
 	case READ_EX_read:
@@ -2324,9 +2318,9 @@ xom_dispatcher(__u64 record_id, __u64 a1, __u64 a2, __u64 a3, __u64 regs_ptr)
 		return;
 	}
 
-	/* G3x — transfer syscalls. One record captures BOTH endpoints:
+	/* Transfer syscalls. One record captures BOTH endpoints:
 	 * A5 = (in_fd, in_obj, out_fd, out_obj, ret). The in/out fd argument
-	 * positions differ per syscall. (Formerly two dual-emit records.) */
+	 * positions differ per syscall. */
 	case XFER_EX_sendfile64: {           /* sendfile64(out=arg0, in=arg1) */
 		long in_fd  = (long)(__s32)xom_sys_arg(regs, 1);
 		long out_fd = (long)(__s32)xom_sys_arg(regs, 0);
@@ -2397,7 +2391,7 @@ xom_dispatcher(__u64 record_id, __u64 a1, __u64 a2, __u64 a3, __u64 regs_ptr)
 		return;
 	}
 
-	/* G4a — calls that take a path. The path itself was recorded where the
+	/* Calls that take a path. The path itself was recorded where the
 	 * kernel copied it in (ARG_IN_path); nothing here reads user memory. An
 	 * absent string is a zero length byte in the base, which is what the
 	 * numeric builders leave there. */
@@ -2496,7 +2490,7 @@ xom_dispatcher(__u64 record_id, __u64 a1, __u64 a2, __u64 a3, __u64 regs_ptr)
 		xom_builder_A2(record_id, xom_sys_arg(regs, 3), ret);
 		return;
 
-	/* G4b — calls that take or return a socket address (in ARG_IN_addr). */
+	/* Calls that take or return a socket address (in ARG_IN_addr). */
 	case BIND_EX_bind:           /* A2D1 = (fd, ret, -) */
 	case GETPEER_EX_getpeername:
 		xom_builder_A2(record_id, (long)(__s32)xom_sys_arg(regs, 0), ret);
@@ -2525,7 +2519,7 @@ xom_dispatcher(__u64 record_id, __u64 a1, __u64 a2, __u64 a3, __u64 regs_ptr)
 		return;
 	}
 
-	/* G5 — exec. A successful one is EXEC_IMAGE, from finalize_exec. */
+	/* Exec. A successful one is EXEC_IMAGE, from finalize_exec. */
 	case EXECVE_EN_execveat: {   /* A3 = (flags=arg4, fd=arg0, proc_pl(fd)) */
 		long fd = (long)(__s32)xom_sys_arg(regs, 0);
 
@@ -2692,10 +2686,9 @@ static unsigned long xom_region_size;
  * inert original.  They serve no other purpose and can be removed; a deployment
  * that relies on the stub's location being unknown must remove them. */
 #define VMLOG_ORACLE " [verification oracle, removable]"
-/* Phase 3: the crossing-stub pocket's final GVA in the copy.  self_copy sets it
+/* The crossing-stub pocket's final GVA in the copy.  self_copy sets it
  * (either the un-moved location when stub_rand=0, or a random tail offset when 1);
- * VMCALL 101 and the emitter rebind both target this, decoupling the stub's
- * address from the region base (&xom_vmfunc no longer doubles as it). */
+ * VMCALL 101 and the emitter rebind both target this. */
 static unsigned long xom_stub_copy;
 /* Pocket byte length = next-symbol(0x120) − &xom_vmfunc(0x10) at the measured
  * build; the memset that 0xCCs the origin must not spill into the next function. */
@@ -2743,7 +2736,7 @@ static long __init vmlog_vmcall_setup_ept(unsigned long stub_gva, unsigned long 
  * (no kallsyms). */
 static int __init vmlog_setup_ept(void)
 {
-	/* Phase 3: the pocket may have been relocated, so its GVA is xom_stub_copy
+	/* The pocket may have been relocated, so its GVA is xom_stub_copy
 	 * (set by self_copy).  Fall back to the identity map for the in-place variant
 	 * (self_copy=0), where the stub stays at its compiled location. */
 	unsigned long stub_gva = xom_stub_copy ? xom_stub_copy
@@ -2897,11 +2890,11 @@ MODULE_PARM_DESC(direct_hook,
  * the region is sealed XOM), scans each trampoline for the placeholder (preceded
  * by its 0xE8/0xE9 opcode) and rewrites it to reach `ip + fentry_size` (the real
  * fentry continuation) RELATIVE TO THE COPY's instruction address.  Result: an
- * attacker who calls a trampoline directly can no longer substitute a fake body
+ * attacker who calls a trampoline directly cannot substitute a fake body
  * (EX/EE/KF) or skip it (EN); a record is emitted only alongside a genuine run of
  * the hooked function.
  *
- * Why a direct branch (not the former movabs + `jmp/call *%r11`): a direct rel32
+ * Why a direct branch (not movabs + `jmp/call *%r11`): a direct rel32
  * is NOT an indirect branch, so it is exempt from CET-IBT (no endbr64 landing pad
  * is needed at the mid-function continuation) and it is 8 bytes smaller.  Copy-
  * safety still holds: intra-region branches keep their rel32 verbatim under the
@@ -3664,15 +3657,11 @@ static void vmlog_unregister_all(void)
  * or protection module — vmlog.ko is the whole pipeline.  The XOM extent is
  * [&vfd_xom_start (page-aligned), + xom_region_size): the whole copy, slack and
  * relocated stub pocket included. */
-/* self_copy=0 disables the moduleless relocation.  It exists to test a design
- * question empirically.  vmlog_self_copy() moves the region with a block memcpy,
- * and it used to rely on a "zero pc-relative reloc" invariant until Linux 6.9
- * with CONFIG_USE_X86_SEG_SUPPORT (needs gcc >= 12.1) emitted `mov %gs:...(%rip)`
- * for current -- after the copy the displacement misaimed and the first hooked
- * syscall faulted.  The xom_pcrel[] fixup table now re-aims those sites.  With the
- * copy skipped, the hooks and the XOM protection stay on the module's own text,
- * so the security question becomes: does rmmod still take the recorder down?
- * If it does not, self-copy buys nothing that WP does not already buy. */
+/* self_copy=0 disables the moduleless relocation.  vmlog_self_copy()
+ * moves the region with a block memcpy.  Linux 6.9 with CONFIG_USE_X86_SEG_SUPPORT
+ * (needs gcc >= 12.1) emits `mov %gs:...(%rip)` for current, and the xom_pcrel[]
+ * fixup table re-aims those sites after the copy.  With the copy skipped, the hooks
+ * and the XOM protection stay on the module's own text. */
 static bool self_copy = true;
 module_param(self_copy, bool, 0444);
 MODULE_PARM_DESC(self_copy,
@@ -3771,7 +3760,7 @@ static void xom_bind_fbody(void *base, unsigned long orig)
 		bound, (size_t)VMLOG_NREG);
 
 #ifndef VMEXIT_CONTROL
-	/* Phase 3: rebind xom_emitter's `call xom_vmfunc` (0xE8 + sentinel) to the
+	/* Rebind xom_emitter's `call xom_vmfunc` (0xE8 + sentinel) to the
 	 * crossing stub, in the SAME writable window.  Placed here (not in self_copy)
 	 * so it covers both paths that call this: self_copy (base=copy) AND the
 	 * in-place seal (base=xbase).  Target is the relocated pocket when self_copy
@@ -3813,12 +3802,9 @@ static int vmlog_self_copy(void)
 	unsigned long xbase    = (unsigned long)(void *)&vfd_xom_start & PAGE_MASK;
 	unsigned long xend     = ((unsigned long)vfd_xom_end + PAGE_SIZE - 1) & PAGE_MASK;
 	unsigned long copy_len = xend - xbase;                       /* bytes copied from the module */
-	/* Phase 3b: append one slack page.  Condensing the stub (Phase 2) shrank the
-	 * region to the point where the only pocket-sized dead space was the ~957 B
-	 * last-page tail — 686 placements, a 0.44% 3-try hit, over the 0.1% bar.  The
-	 * region has no other >=272 B 0xCC gap (measured), so the tail is the only
-	 * home; one extra page lifts placements to ~4.8k (3-try ~0.06%).  The slack is
-	 * allocated, not copied (nothing in the module backs it). */
+	/* Append slack pages (XOM_SLACK_PAGES).  The only pocket-sized dead space in
+	 * the region is its last page's tail, too few placements to hide the pocket in.
+	 * The slack is allocated, not copied (nothing in the module backs it). */
 	unsigned long size     = copy_len + (XOM_SLACK_PAGES * PAGE_SIZE);
 	unsigned long npg      = size >> PAGE_SHIFT;
 	void *dst;
@@ -3874,7 +3860,7 @@ static int vmlog_self_copy(void)
 		}
 		pr_info("vmlog: self_copy pc-rel fixups applied: %u (delta=%ld)\n", n, delta);
 	}
-	/* Phase 3b: choose the crossing-stub pocket's offset in the copy (random tail
+	/* Choose the crossing-stub pocket's offset in the copy (random tail
 	 * slot if stub_rand, else the origin) and record it in xom_stub_copy.  The
 	 * emitter->stub rel32 is not copy-safe once the pocket moves alone, so
 	 * xom_bind_fbody() (called below, still in the writable window) re-derives it
@@ -3883,7 +3869,7 @@ static int vmlog_self_copy(void)
 		unsigned long p_orig = (unsigned long)(void *)&xom_vmfunc - xbase; /* pocket at 0x10 */
 		unsigned long R      = p_orig;                                     /* default: no move */
 
-		/* Phase 3b: relocate the pocket to a random offset in the region's tail
+		/* Relocate the pocket to a random offset in the region's tail
 		 * slack — the dead bytes between the end marker and the page-rounded copy
 		 * end.  The stub interior has zero rip-relative sites (measured), so the
 		 * move needs no interior fixup; only the emitter->stub rel32 (below) is

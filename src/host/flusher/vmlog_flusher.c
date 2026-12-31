@@ -17,17 +17,14 @@
  *   write : event-driven.  Drains staging to a SINGLE log file, wakes copy,
  *           fsyncs its own file when it wrote something, then sleeps until the
  *           next kick or write_wake_us elapses.
- * write_wake_us is demoted from "throughput" to "staleness bound": how long a
+ * write_wake_us is a staleness bound: how long a
  * record may sit in RAM when the guest is too quiet to reach the threshold.
  *
  * Two threads, one file, no handoff
  * ---------------------------------
- * The A/B double bank and its swap_gen/write_gen generation counters existed to
- * prove "the writer is no longer touching the file sync wants to fsync".  With
- * a single appender fsyncing its own single file that proposition is vacuous,
- * so the sync thread, both generation counters, the gen/sync waitqueues, the
- * bank index threaded through every write path, and the bank-swap logic are all
- * gone.  Cost: fsync now serialises with draining (same thread).  That is
+ * A single appender fsyncs its own single file, so nothing has to prove that the
+ * writer is done with a file before it is fsynced.  Cost: fsync serialises with
+ * draining (same thread).  That is
  * absorbed as long as drain throughput exceeds guest production — the one
  * stability condition of this design.
  *
@@ -277,12 +274,10 @@ struct vmlog_vm_pipeline {
 	unsigned int log_run_index;
 	u32 ingress_ring_cap;
 
-	/* Event handshake — replaces poll-sleeps that sat on the guest-critical
-	 * path.  A staging-full copy thread used to sleep a whole write_wake_us
-	 * per retry while the guest spun in .Lring_spin; now it asks the write thread
-	 * to drain and waits for the answer.  Every wait keeps its original poll
-	 * value as a timeout, so a lost wakeup degrades to the old polling
-	 * behaviour instead of hanging.
+	/* Event handshake on the guest-critical path.  A copy thread that finds
+	 * staging full asks the write thread to drain and waits for the answer,
+	 * while the guest spins in .Lring_spin.  Every wait has a poll value as its
+	 * timeout, so a lost wakeup degrades to polling instead of hanging.
 	 *
 	 * write_kick is a "note left on the desk": it is set before wake_up()
 	 * and consumed by the write thread *before* it starts working, so a kick that

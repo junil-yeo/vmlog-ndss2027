@@ -1,5 +1,5 @@
 #!/bin/bash
-# make-disk.sh -- make the guest disk.  load-guest.sh runs it when there is none.
+# make-disk.sh -- make the guest disk.
 #
 #   sudo src/host/make-disk.sh [ssh port]
 #

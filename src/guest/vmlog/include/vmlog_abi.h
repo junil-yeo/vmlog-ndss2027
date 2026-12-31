@@ -2,7 +2,7 @@
 /*
  * vmlog_abi.h — Host-centric VMLog ABI
  *
- * Guest copy, and the authoritative v2 record/body format for the parser.
+ * Guest copy, and the authoritative record/body format for the parser.
  * Constants shared with the host copy (src/host/vmlog_host/vmlog_abi.h) must
  * agree.  Consumer: src/guest/vmlog/src/vmlog.c.
  *
@@ -375,7 +375,7 @@
   *   Under sustained high-rate logging a consumer SSD's pseudo-SLC write cache
   *   exhausts after some hundreds of megabytes of continuous writes, after
   *   which durable write throughput collapses well below the ingress push rate.
-  *   The writer thread can then no longer drain the shared staging buffer fast
+  *   The writer thread can then not drain the shared staging buffer fast
   *   enough and staging_full_count rises.  Compressing each drain batch before
   *   it reaches the disk cuts the on-disk byte rate by roughly an order of
   *   magnitude (zstd level 1 on repetitive syscall streams), keeping the writer
@@ -394,13 +394,13 @@
   *     bytes [0..7] = VMLOG_ZSTD_FILE_MAGIC ("VMZSTD1\0", 8 bytes incl. NUL).
   *
   *     Format discrimination (parser):
-  *       The legacy raw format (uncompressed) reuses these same 8 bytes as an
+  *       The raw format (uncompressed) uses these same 8 bytes as an
   *       LE u64 "written_slots" counter.  A real counter is tiny (<< 2^53) and
   *       can never collide with the magic (which as an LE u64 is ~1.4e16 and would
   *       demand ~6.3e17 bytes of log).  Therefore:
   *         first 8 bytes == VMLOG_ZSTD_FILE_MAGIC -> zstd-framed container
-  *         otherwise                              -> legacy raw slot file
-  *       Legacy files stay fully parseable; this container is purely additive.
+  *         otherwise                              -> raw slot file
+  *       The parser reads both.
   *
   *   frame (repeated until EOF):
   *
@@ -434,7 +434,7 @@
   *   - Writes VMLOG_ZSTD_FILE_MAGIC once at file creation.
   *   - Per drain batch (<= STAGING_DRAIN_BATCH_SLOTS slots) emits exactly one frame,
   *     appended at the current EOF.  Frames are self-delimiting via comp_len, so
-  *     the legacy per-batch offset-0 metadata rewrite is NOT used in this format.
+  *     the raw format's per-batch offset-0 metadata rewrite is NOT used here.
   *   - Selects STORED when zstd_compress_cctx() errors or fails to shrink the batch.
   *   - fsync() is codec-agnostic: the writer flushes whole frames either way.
   *
@@ -444,7 +444,7 @@
   *     or fewer than comp_len payload bytes remaining) marks a crash-truncated tail
   *     and is dropped; every preceding whole frame stays valid.
   *   - Decompresses each frame into raw slots and feeds them into the SAME physical
-  *     slot decode path used for legacy files, preserving global order by same-vCPU
+  *     slot decode path used for raw files, preserving global order by same-vCPU
   *     seq exactly as before.
   *
   * Versioning: the trailing "1" in VMLOG_ZSTD_FILE_MAGIC together with the reserved
