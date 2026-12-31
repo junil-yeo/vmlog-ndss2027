@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Does the loaded KVM have the functions vh.h describes, with those arguments?
+
+vmlog_host.ko calls KVM functions that no header declares.  A distribution can change one
+in an update without changing the kernel's version number, and the module would still build.
+The type information of the loaded modules (/sys/kernel/btf) says what they really take.
+
+    check-kvm-abi [vh.h]      exit 0: as expected, or no type information; 1: a difference
+"""
+import os, re, struct, sys
+
+BTF = "/sys/kernel/btf/"
+SIZE = {"int": 4, "unsigned": 4, "unsigned int": 4, "u32": 4, "bool": 1, "gfn_t": 8, "gpa_t": 8,
+        "gva_t": 8, "u64": 8, "unsigned long": 8, "long": 8, "void": 0}
+
+
+class Btf:
+    """Types of vmlinux and, numbered on from them, of one module."""
+    def __init__(self, base=None, path=None):
+        self.t, self.s, self.off0 = ([None], b"", 0) if base is None else (list(base.t), base.s, len(base.s))
+        d = open(path, "rb").read()
+        _, _, _, hl, to, tl, so, sl = struct.unpack_from("<HBBIIIII", d)
+        self.s = self.s + d[hl + so:hl + so + sl]
+        p, end = hl + to, hl + to + tl
+        while p < end:
+            n, info, sz = struct.unpack_from("<III", d, p)
+            p += 12
+            kind, vl, extra = info >> 24 & 31, info & 0xffff, []
+            step = {4: 12, 5: 12, 6: 8, 13: 8, 15: 12, 19: 12}.get(kind)
+            if step:
+                extra = [struct.unpack_from("<%dI" % (step // 4), d, p + i * step) for i in range(vl)]
+                p += step * vl
+            else:
+                p += {1: 4, 3: 12, 14: 4, 17: 4}.get(kind, 0)
+            self.t.append((kind, n, sz, extra, info >> 31))
+
+    def name(self, o):
+        return self.s[o:self.s.index(b"\0", o)].decode()
+
+    def size(self, i):
+        """'ptr', or the size of the value"""
+        while i:
+            kind, _, sz, _, _ = self.t[i]
+            if kind == 2:
+                return "ptr"
+            if kind in (8, 9, 10, 11, 18):      # typedef, volatile, const, restrict, type tag
+                i = sz
+                continue
+            return sz
+        return 0
+
+    def funcs(self, want):
+        out = {}
+        for kind, n, sz, _, _ in self.t[1:]:
+            if kind == 12 and self.name(n) in want:
+                _, _, ret, args, _ = self.t[sz]
+                out.setdefault(self.name(n), []).append(
+                    ([self.size(ret)] + [self.size(a[1]) for a in args], [self.name(a[0]) for a in args]))
+        return out
+
+    def struct(self, name):
+        for kind, n, sz, mem, flag in self.t[1:]:
+            if kind == 4 and mem and self.name(n) == name:
+                return sz, {self.name(m[0]): (m[2] & 0xffffff if flag else m[2]) // 8 for m in mem}
+
+
+def size_of(c):
+    return "ptr" if "*" in c else SIZE[re.sub(r"\bconst\b", "", c).strip()]
+
+
+def main():
+    vh = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.realpath(__file__)), "vh.h")
+    text = re.sub(r"\\\n", " ", open(vh).read())
+    want = {}
+    for m in re.finditer(r"\bX\((kvm|kvm_intel), (\w+), ([^,()]+), ([^()]*)\)", text):
+        want[m[2]] = [size_of(m[3])] + [size_of(a) for a in m[4].split(",") if a.strip() != "void"]
+    try:
+        base = Btf(path=BTF + "vmlinux")
+        mods = [Btf(base, BTF + m) for m in ("kvm", "kvm_intel") if os.path.exists(BTF + m)] or [base]
+    except OSError as e:
+        print("no type information on this kernel, not checked (%s)" % e)
+        return 0
+    have, exc = {}, None
+    for b in mods:
+        for k, v in b.funcs(set(want) | {"make_spte"}).items():
+            have.setdefault(k, []).extend(v)
+        exc = exc or b.struct("x86_exception")
+    bad = 0
+    want["kvm_arch_prepare_memory_region"][1:] = []      # taken as four plain registers on purpose
+    for k, w in want.items():
+        # an argument too many is passed in a register nobody reads
+        if len(w) > 1 and k in have and not any(h[0][1:] == w[1:len(h[0])] and (w[0] == 0 or h[0][0] == w[0]) for h in have[k]):
+            print("%s: vh.h has %s, this KVM %s" % (k, w, have[k][0][0]))
+            bad += 1
+    for _, names in have.get("make_spte", []):
+        # hooks.c finds the access as the one small number among arguments 2 to 4
+        if "pte_access" not in names[1:4] or "gfn" not in names or \
+           names.index("gfn") != {1: 3, 2: 3, 3: 4}[names.index("pte_access")]:
+            print("make_spte: arguments are %s" % names)
+            bad += 1
+    lay = {"vector": 0, "error_code_valid": 1, "error_code": 2, "nested_page_fault": 4, "address": 8, "async_page_fault": 16}
+    if exc and (exc[0] > 48 or any(exc[1].get(k) != v for k, v in lay.items())):
+        print("struct x86_exception: %s" % (exc,))
+        bad += 1
+    seen = sum(k in have for k in want)
+    print("%d of %d KVM functions compared, %d different" % (seen, len(want), bad))
+    return bad > 0
+
+
+sys.exit(main())

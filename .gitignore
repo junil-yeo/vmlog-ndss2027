@@ -1,0 +1,21 @@
+# host-side build output of load-guest.sh, one directory per host kernel
+build/
+# the guest disk, its key and what they are made from
+guest-disk/
+# kernel module and program build output
+*.o
+*.ko
+!prebuilt/guest/**/*.ko
+!prebuilt/guest/**/*.o
+*.mod
+*.mod.c
+.*.cmd
+*.cmd
+.*.d
+Module.symvers
+modules.order
+host.symvers
+src/guest/vmlog-e/src/loader/vmlog_e_loader
+src/host/parser/vmlog_parser
+# benchmark tables copied out of the guest
+/sclat-results/
