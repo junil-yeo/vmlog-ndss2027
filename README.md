@@ -33,7 +33,7 @@ Linux 6.9.12 (about 0.8 GB) and makes the guest disk from them.
 ```bash
 git clone https://github.com/junil-yeo/vmlog-ndss2027 && cd vmlog-ndss2027
 sudo src/host/load-guest.sh
-ssh -i guest-disk/guest_key -p 2222 vmlog@127.0.0.1
+ssh -i guest-disk/guest_key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null vmlog@127.0.0.1
 ```
 
 **2. Guest:** arm VMLog.

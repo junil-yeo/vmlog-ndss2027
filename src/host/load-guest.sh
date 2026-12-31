@@ -309,7 +309,7 @@ ok "$(g 'cd ~/vmlog && ls -d *.sh */ | tr "\n" " "')"
 cat <<EOF
 
 The guest is up.  Log in with
-   ssh -i $KEY -p $PORT $GUSER@127.0.0.1
+   ssh -i $KEY -p $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null $GUSER@127.0.0.1
 and arm VMLog with
    sudo ~/vmlog/load-vmlog.sh
 Its records land in $LOGDIR on this host (src/host/parser/README.md reads them).

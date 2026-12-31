@@ -26,5 +26,5 @@ The tables show microseconds per call and are saved in `~/sclat-results/`. Copy
 them out before `load-guest.sh stop`:
 
 ```bash
-scp -i guest-disk/guest_key -P 2222 -r vmlog@127.0.0.1:sclat-results .
+scp -i guest-disk/guest_key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -r vmlog@127.0.0.1:sclat-results .
 ```
